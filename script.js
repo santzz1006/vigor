@@ -90,7 +90,7 @@ const initLogin = () => {
       forgotPassword.classList.toggle("is-auth-hidden", isSignup);
       forgotPassword.setAttribute("aria-hidden", String(isSignup));
     }
-    if (authCopy) authCopy.textContent = isSignup ? "Ja tem conta?" : "Nao tem conta?";
+    if (authCopy) authCopy.textContent = isSignup ? "Já tem conta?" : "Não tem conta?";
     if (authToggle) authToggle.textContent = isSignup ? "Acessar" : "Criar conta";
 
     authTabs.forEach((tab) => {
@@ -148,7 +148,7 @@ const initLogin = () => {
 
     window.google.accounts.id.prompt((notification) => {
       if (notification.isNotDisplayed() || notification.isSkippedMoment()) {
-        showToast("Nao foi possivel abrir o Google agora.");
+        showToast("Não foi possível abrir o Google agora.");
       }
     });
   });
@@ -185,20 +185,35 @@ const initDockNavigation = () => {
   const baseSize = 50;
   const magnification = 70;
   const distance = 200;
+  let navigationTimer;
 
   const setItemSize = (item, size) => {
     item.style.setProperty("--dock-size", `${size.toFixed(1)}px`);
   };
 
   const resetDock = () => {
-    dock.classList.remove("is-dock-hovered");
-    items.forEach((item) => setItemSize(item, baseSize));
+    dock.classList.remove("is-dock-hovered", "is-touching");
+    items.forEach((item) => {
+      item.classList.remove("is-touching");
+      setItemSize(item, baseSize);
+    });
+  };
+
+  const touchDockItem = (activeItem) => {
+    const activeIndex = items.indexOf(activeItem);
+    dock.classList.add("is-touching");
+
+    items.forEach((item, index) => {
+      item.classList.toggle("is-touching", item === activeItem);
+      const distanceFromActive = Math.abs(index - activeIndex);
+      const size = distanceFromActive === 0 ? magnification : distanceFromActive === 1 ? 58 : baseSize;
+      setItemSize(item, size);
+    });
   };
 
   dock.addEventListener("pointermove", (event) => {
-    if (event.pointerType === "touch") return;
-
-    dock.classList.add("is-dock-hovered");
+    dock.classList.toggle("is-touching", event.pointerType === "touch");
+    dock.classList.toggle("is-dock-hovered", event.pointerType !== "touch");
 
     items.forEach((item) => {
       const rect = item.getBoundingClientRect();
@@ -212,6 +227,35 @@ const initDockNavigation = () => {
 
   dock.addEventListener("pointerleave", resetDock);
   dock.addEventListener("blur", resetDock, true);
+
+  items.forEach((item) => {
+    item.addEventListener("pointerdown", (event) => {
+      if (event.pointerType !== "touch") return;
+      touchDockItem(item);
+    });
+
+    item.addEventListener("pointerup", () => {
+      window.setTimeout(resetDock, 220);
+    });
+
+    item.addEventListener("pointercancel", resetDock);
+
+    item.addEventListener("click", (event) => {
+      if (!window.matchMedia("(pointer: coarse)").matches) return;
+
+      const href = item.getAttribute("href");
+      if (!href || item.classList.contains("is-active")) return;
+
+      event.preventDefault();
+      window.clearTimeout(navigationTimer);
+      touchDockItem(item);
+
+      navigationTimer = window.setTimeout(() => {
+        window.location.href = href;
+      }, 180);
+    });
+  });
+
   resetDock();
 };
 
@@ -227,6 +271,7 @@ const initRecharge = () => {
   const backToDetailsButton = document.querySelector("#backToDetails");
   const payButton = document.querySelector("#payRechargeButton");
   const paymentSuccess = document.querySelector("#paymentSuccess");
+  const paymentBackdrop = document.querySelector("#paymentBackdrop");
   const vigorId = document.querySelector("#vigorId");
   const vigorEmail = document.querySelector("#vigorEmail");
   const amount = document.querySelector("#amount");
@@ -286,7 +331,7 @@ const initRecharge = () => {
     const amountValue = normalizeAmount();
 
     if (!Number.isFinite(amountValue) || amountValue <= 0) {
-      showToast("Informe um valor maior que zero para ver a cotacao.");
+      showToast("Informe um valor maior que zero para ver a cotação.");
       return false;
     }
 
@@ -298,7 +343,7 @@ const initRecharge = () => {
     let isValid = true;
 
     if (vigorId.value.trim().length < 4) {
-      setError("vigorId", "Informe o ID VigorBuy do usuario.");
+      setError("vigorId", "Informe o ID VigorBuy do usuário.");
       isValid = false;
     }
 
@@ -418,14 +463,23 @@ const initRecharge = () => {
     });
 
     payButton.classList.remove("is-loading");
+    paymentBackdrop.classList.remove("is-hiding");
+    paymentBackdrop.classList.add("is-visible");
+    paymentSuccess.classList.remove("is-hiding");
     paymentSuccess.classList.add("is-visible");
     paymentSuccess.setAttribute("aria-hidden", "false");
     showToast(`Pagamento aprovado. Protocolo ${protocol}.`);
 
     window.setTimeout(() => {
-      paymentSuccess.classList.remove("is-visible");
+      paymentBackdrop.classList.add("is-hiding");
+      paymentSuccess.classList.add("is-hiding");
       paymentSuccess.setAttribute("aria-hidden", "true");
-    }, 5200);
+    }, 4200);
+
+    window.setTimeout(() => {
+      paymentBackdrop.classList.remove("is-visible", "is-hiding");
+      paymentSuccess.classList.remove("is-visible", "is-hiding");
+    }, 4900);
   });
 
   updateSummary();
@@ -436,24 +490,66 @@ const initHistory = () => {
   if (!list) return;
 
   const savedHistory = getSavedHistory();
+  const walletLastAmount = document.querySelector("#walletLastAmount");
+  const walletLastId = document.querySelector("#walletLastId");
+  const walletLastProtocol = document.querySelector("#walletLastProtocol");
+  const historyTotal = document.querySelector("#historyTotal");
+  const historyLastCny = document.querySelector("#historyLastCny");
+  const historyCount = document.querySelector("#historyCount");
+
+  const formatCny = (value) =>
+    new Intl.NumberFormat("pt-BR", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(Number(value) || 0);
+
+  const escapeHtml = (value) =>
+    String(value)
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll('"', "&quot;")
+      .replaceAll("'", "&#039;");
+
   if (!savedHistory.length) return;
+
+  const latest = savedHistory[0];
+  const total = savedHistory.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
+
+  walletLastAmount.textContent = currency.format(Number(latest.amount) || 0);
+  walletLastId.textContent = latest.id || "Conta";
+  walletLastProtocol.textContent = latest.protocol || "RVBR";
+  historyTotal.textContent = currency.format(total);
+  historyLastCny.textContent = `¥ ${formatCny(latest.cnyAmount)}`;
+  historyCount.textContent = String(savedHistory.length);
 
   const savedMarkup = savedHistory
     .map(
-      (item) => `
+      (item) => {
+        const statusClass = item.status === "Paga" || item.status === "Concluída" ? "status-done" : "status-pending";
+        const statusText = item.status === "Paga" ? "Concluída" : item.status || "Em análise";
+        const emailText = item.email ? ` · ${escapeHtml(item.email)}` : "";
+
+        return `
         <article class="history-row">
-          <span class="status status-pending">${item.status}</span>
+          <span class="status ${statusClass}">${escapeHtml(statusText)}</span>
           <div>
-            <strong>Recarga ${currency.format(item.amount)}</strong>
-            <p>ID ${item.id} · ${item.date}</p>
+            <strong>Recarga para ${escapeHtml(item.id)}</strong>
+            <p>${escapeHtml(item.date)}${emailText}</p>
           </div>
-          <span>${item.protocol}</span>
+          <div class="history-values">
+            <strong>${currency.format(Number(item.amount) || 0)}</strong>
+            <p>¥ ${formatCny(item.cnyAmount)}</p>
+          </div>
+          <span>${escapeHtml(item.protocol)}</span>
         </article>
-      `
+      `;
+      }
     )
     .join("");
 
-  list.insertAdjacentHTML("afterbegin", savedMarkup);
+  list.querySelectorAll(".history-row").forEach((row) => row.remove());
+  list.insertAdjacentHTML("beforeend", savedMarkup);
 };
 
 const initSupport = () => {
@@ -472,9 +568,25 @@ const initSupport = () => {
   });
 };
 
+const initSettings = () => {
+  const form = document.querySelector("#settingsForm");
+  if (!form) return;
+
+  const button = form.querySelector(".submit-button");
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    button.classList.add("is-loading");
+    await new Promise((resolve) => window.setTimeout(resolve, 700));
+    button.classList.remove("is-loading");
+    showToast("Configurações salvas.");
+  });
+};
+
 initRevealAnimations();
 initLogin();
 initDockNavigation();
 initRecharge();
 initHistory();
 initSupport();
+initSettings();
